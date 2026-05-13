@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Poly Track — Local Player & Maps</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  :root{--bg:#0f1724;--card:#0b1220;--accent:#8dd3c7;--muted:#94a3b8;--glass:rgba(255,255,255,0.03)}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,system-ui,Arial;background:linear-gradient(180deg,#071021 0%,#0b1220 100%);color:#e6eef6;min-height:100vh;display:flex;flex-direction:column}
+  header{padding:18px 20px;border-bottom:1px solid rgba(255,255,255,0.03);display:flex;align-items:center;gap:16px}
+  header h1{font-size:18px;margin:0;color:var(--accent)}
+  .container{max-width:1100px;margin:18px auto;padding:0 18px;flex:1;display:grid;grid-template-columns:1fr 420px;gap:18px}
+  main{background:var(--card);border-radius:10px;padding:16px;min-height:320px;box-shadow:0 6px 18px rgba(2,6,23,0.6)}
+  aside{background:linear-gradient(180deg,rgba(255,255,255,0.02),transparent);border-radius:10px;padding:12px;min-height:320px}
+  .section-title{font-size:13px;color:var(--muted);margin-bottom:8px}
+  .player{display:flex;flex-direction:column;gap:10px}
+  .controls{display:flex;gap:8px;align-items:center}
+  button{background:var(--glass);border:1px solid rgba(255,255,255,0.03);color:inherit;padding:8px 10px;border-radius:8px;cursor:pointer}
+  input[type="range"]{width:180px}
+  .stem-list{margin-top:8px;display:flex;flex-direction:column;gap:8px}
+  .stem{display:flex;gap:8px;align-items:center;background:rgba(255,255,255,0.02);padding:8px;border-radius:8px}
+  .stem label{flex:1}
+  .wave{height:70px;background:linear-gradient(90deg,#071021,#081126);border-radius:6px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px}
+  .map-canvas{height:420px;border-radius:8px;overflow:hidden;border:1px solid rgba(255,255,255,0.03)}
+  .files{display:flex;flex-direction:column;gap:8px}
+  .file-row{display:flex;gap:8px;align-items:center}
+  small{color:var(--muted)}
+  footer{padding:10px 18px;text-align:center;color:var(--muted);font-size:13px}
+  .playlist{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+  .playlist-item{padding:8px;border-radius:8px;background:rgba(255,255,255,0.02);display:flex;justify-content:space-between;align-items:center}
+  .sync-list{max-height:120px;overflow:auto;padding:6px;background:rgba(255,255,255,0.02);border-radius:6px}
+  @media (max-width:980px){
+    .container{grid-template-columns:1fr; padding-bottom:40px}
+    .map-canvas{height:320px}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Poly Track — Local Player & Maps</h1>
+  <nav style="margin-left:auto"><small>Static HTML version — local files only</small></nav>
+</header>
+
+<div class="container">
+  <main>
+    <div class="section-title">Audio Player</div>
+    <div class="player" id="player">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button id="playBtn">Play</button>
+        <button id="pauseBtn" disabled>Pause</button>
+        <button id="stopBtn" disabled>Stop</button>
+        <label style="display:flex;align-items:center;gap:6px"><small>Loop</small><input id="loopChk" type="checkbox"></label>
+        <div style="margin-left:auto;display:flex;gap:10px;align-items:center">
+          <small id="timeLabel">00:00 / 00:00</small>
+        </div>
+      </div>
+
+      <div class="controls">
+        <input type="range" id="seek" min="0" max="1000" value="0">
+        <div style="display:flex;align-items:center;gap:8px;margin-left:auto">
+          <small>Master</small>
+          <input id="masterVol" type="range" min="0" max="1" step="0.01" value="0.9">
+        </div>
+      </div>
+
+      <div class="section-title">Stems / Channels</div>
+      <div class="stem-list" id="stemList">
+        <div class="stem" style="opacity:0.6">
+          <label>Drop audio files (multiple stems) or use Upload below</label>
+        </div>
+      </div>
+
+      <div class="section-title">Waveform (preview)</div>
+      <div class="wave" id="wave">Waveform will appear here for selected stem</div>
+
+      <div class="section-title">Playlist</div>
+      <div class="playlist" id="playlist"></div>
+
+      <div class="section-title">Sync (audio timestamps → map markers)</div>
+      <div class="sync-list" id="syncList"><small>No sync points yet.</small></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="syncTime" type="text" placeholder="mm:ss" style="flex:0 0 80px;padding:8px;border-radius:6px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit">
+        <button id="addSyncBtn">Add Sync Point</button>
+        <small style="margin-left:auto">Click a map marker then Add to link it</small>
+      </div>
+    </div>
+
+    <div style="margin-top:18px">
+      <div class="section-title">Instructions</div>
+      <div style="padding:10px;background:rgba(255,255,255,0.02);border-radius:8px">
+        <ol style="color:var(--muted)">
+          <li>Upload multiple audio files (stems) via the Upload panel or drag & drop into the stems area.</li>
+          <li>Each stem can be muted/soloed and has its own volume slider. Use the master volume for overall level.</li>
+          <li>Upload a map image or use the Map Provider to show an interactive map. Click a marker to select it, then add a sync time to link audio timestamps to that marker.</li>
+          <li>No server required — everything runs in your browser. For persistent saves, the project stores playlists & syncs in localStorage.</li>
+        </ol>
+      </div>
+    </div>
+  </main>
+
+  <aside>
+    <div class="section-title">Uploads & Files</div>
+    <div class="files">
+      <div class="file-row">
+        <input id="audioFiles" type="file" accept="audio/*" multiple>
+        <button id="loadAudio">Load Stems</button>
+      </div>
+      <div class="file-row">
+        <input id="mapImage" type="file" accept="image/*">
+        <button id="loadMapImage">Load Map Image</button>
+      </div>
+      <div class="file-row" style="margin-top:6px">
+        <select id="mapProvider" style="flex:1;padding:8px;border-radius:6px;background:transparent;border:1px solid rgba(255,255,255,0.04);color:inherit">
+          <option value="osm">OpenStreetMap (Leaflet)</option>
+        </select>
+        <button id="useTileMap">Use Map Provider</button>
+      </div>
+    </div>
+
+    <div style="margin-top:12px">
+      <div class="section-title">Map</div>
+      <div id="map" class="map-canvas"></div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button id="addMarkerBtn">Add Marker</button>
+        <button id="exportSyncBtn">Export Syncs</button>
+        <button id="clearAllBtn">Clear</button>
+      </div>
+    </div>
+
+    <div style="margin-top:12px">
+      <div class="section-title">Saved Data</div>
+      <small id="storageInfo">Local saves: none</small>
+      <div style="margin-top:8px">
+        <button id="saveLocalBtn">Save to localStorage</button>
+        <button id="loadLocalBtn">Load from localStorage</button>
+      </div>
+    </div>
+
+    <div style="margin-top:12px">
+      <div class="section-title">Keyboard</div>
+      <small>Space: Play/Pause • S: Stop • L: Toggle Loop</small>
+    </div>
+  </aside>
+</div>
+
+<footer>
+  Built for local use. Host on GitHub Pages by uploading this file. No server required.
+</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+/*
+  Poly Track - static HTML version
+  - Uses Web Audio API for mixing stems (basic)
+  - Uses Leaflet for map view and markers
+  - Sync points link a timestamp to a marker (stored in localStorage)
+  Note: This is a compact single-file demo. For production, separate JS/CSS files recommended.
+*/
+
+let audioCtx = null;
+let masterGain = null;
+let stems = []; // {file, buffer, source, gainNode, muted, solo}
+let isPlaying = false;
+let startAt = 0;
+let pauseAt = 0;
+let duration = 0;
+let masterVolume = 0.9;
+const stemListEl = document.getElementById('stemList');
+const playBtn = document.getElementById('playBtn');
+const pauseBtn = document.getElementById('pauseBtn');
+const stopBtn = document.getElementById('stopBtn');
+const seek = document.getElementById('seek');
+const timeLabel = document.getElementById('timeLabel');
+const masterVolEl = document.getElementById('masterVol');
+const wave = document.getElementById('wave');
+const playlistEl = document.getElementById('playlist');
+
+function ensureAudioCtx(){
+  if(!audioCtx){
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = masterVolume;
+    masterGain.connect(audioCtx.destination);
+  }
+}
+
+async function loadAudioFiles(files){
+  ensureAudioCtx();
+  for(let f of Array.from(files)){
+    const arrayBuf = await f.arrayBuffer();
+    const buf = await audioCtx.decodeAudioData(arrayBuf.slice(0));
+    stems.push({file:f, buffer:buf, gainNode:audioCtx.createGain(), muted:false, solo:false});
+  }
+  renderStems();
+  computeDuration();
+}
+
+function renderStems(){
+  stemListEl.innerHTML = '';
+  stems.forEach((s, idx) => {
+    const el = document.createElement('div');
+    el.className = 'stem';
+    el.innerHTML = `
+      <label><strong>${s.file.name}</strong><div style="font-size:12px;color:var(--muted)">${formatTime(s.buffer.duration)}</div></label>
+      <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
+        <div style="display:flex;gap:6px;align-items:center">
+          <button data-idx="${idx}" class="muteBtn">M</button>
+          <button data-idx="${idx}" class="soloBtn">S</button>
+        </div>
+        <input data-idx="${idx}" type="range" min="0" max="1" step="0.01" value="1" class="vol">
+      </div>
+    `;
+    stemListEl.appendChild(el);
+  });
+
+  // Attach handlers
+  stemListEl.querySelectorAll('.muteBtn').forEach(b=>{
+    b.onclick = (e)=>{
+      const idx = +b.dataset.idx;
+      stems[idx].muted = !stems[idx].muted;
+      b.style.opacity = stems[idx].muted ? 0.4 : 1;
+      updatePlaybackNodes();
+    };
+  });
+  stemListEl.querySelectorAll('.soloBtn').forEach(b=>{
+    b.onclick = ()=>{
+      const idx = +b.dataset.idx;
+      stems[idx].solo = !stems[idx].solo;
+      b.style.opacity = stems[idx].solo ? 1 : 0.4;
+      updatePlaybackNodes();
+    };
+  });
+  stemListEl.querySelectorAll('.vol').forEach(inp=>{
+    inp.oninput = ()=>{
+      const idx = +inp.dataset.idx;
+      if(stems[idx].gainNode) stems[idx].gainNode.gain.value = +inp.value;
+    };
+  });
+}
+
+function updatePlaybackNodes(){
+  // adjust gain nodes based on mute/solo
+  const anySolo = stems.some(s=>s.solo);
+  stems.forEach(s=>{
+    if(!s.gainNode) return;
+    if(anySolo){
+      s.gainNode.gain.value = s.solo && !s.muted ? 1 : 0.0001;
+    } else {
+      s.gainNode.gain.value = s.muted ? 0.0001 : 1;
+    }
+  });
+}
+
+function computeDuration(){
+  duration = stems.reduce((m,s)=>Math.max(m, s.buffer ? s.buffer.duration : 0),0);
+  updateTimeLabel(0);
+}
+
+function startPlayback(offsetSec=0){
+  if(!audioCtx || stems.length===0) return;
+  // stop existing
+  stopPlayback();
+  isPlaying = true;
+  startAt = audioCtx.currentTime - offsetSec;
+  stems.forEach((s, idx)=>{
+    const src = audioCtx.createBufferSource();
+    src.buffer = s.buffer;
+    const g = audioCtx.createGain();
+    g.gain.value = 1;
+    s.gainNode = g;
+    src.connect(g);
+    g.connect(masterGain);
+    // if muted, set tiny gain
+    const anySolo = stems.some(x=>x.solo);
+    if(anySolo){
+      g.gain.value = (s.solo && !s.muted) ? 1 : 0.0001;
+    } else {
+      g.gain.value = s.muted ? 0.0001 : 1;
+    }
+    src.start(0, offsetSec);
+    s.source = src;
+  });
+  pauseBtn.disabled = false;
+  playBtn.disabled = true;
+  stopBtn.disabled = false;
+  tick();
+}
+
+function stopPlayback(){
+  if(!audioCtx) return;
+  stems.forEach(s=>{
+    try{ if(s.source) s.source.stop(); }catch(e){}
+    s.source = null;
+  });
+  isPlaying = false;
+  pauseAt = 0;
+  playBtn.disabled = false;
+  pauseBtn.disabled = true;
+  stopBtn.disabled = true;
+  updateTimeLabel(0);
+}
+
+function pausePlayback(){
+  if(!audioCtx) return;
+  // compute elapsed
+  pauseAt = audioCtx.currentTime - startAt;
+  stems.forEach(s=>{
+    try{ if(s.source) s.source.stop(); }catch(e){}
+    s.source = null;
+  });
+  isPlaying = false;
+  playBtn.disabled = false;
+  pauseBtn.disabled = true;
+}
+
+function resumePlayback(){
+  startPlayback(pauseAt);
+}
+
+function tick(){
+  if(!audioCtx) return;
+  const pos = audioCtx.currentTime - startAt;
+  if(pos >= duration){
+    if(document.getElementById('loopChk').checked){
+      startPlayback(0);
+      return;
+    } else {
+      stopPlayback();
+      return;
+    }
+  }
+  // update UI
+  updateTimeLabel(pos);
+  seek.value = duration ? Math.floor((pos/duration)*1000) : 0;
+  // sync points
+  checkSyncs(pos);
+  if(isPlaying) requestAnimationFrame(tick);
+}
+
+function updateTimeLabel(pos){
+  timeLabel.textContent = `${formatTime(pos)} / ${formatTime(duration)}`;
+}
+
+function formatTime(s){
+  if(!s || isNaN(s)) return '00:00';
+  s = Math.max(0, Math.floor(s));
+  const m = Math.floor(s/60);
+  const sec = s%60;
+  return `${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+}
+
+// File inputs
+document.getElementById('loadAudio').onclick = ()=> {
+  const inp = document.getElementById('audioFiles');
+  if(inp.files.length===0) return alert('Select audio files first');
+  loadAudioFiles(inp.files);
+  buildPlaylist(inp.files);
+};
+
+document.getElementById('audioFiles').onchange = (e)=> {
+  // optional auto-load
+};
+
+function buildPlaylist(fileList){
+  playlistEl.innerHTML = '';
+  Array.from(fileList).forEach((f, i)=>{
+    const el = document.createElement('div');
+    el.className = 'playlist-item';
+    el.innerHTML = `<div style="font-size:13px">${f.name}</div><div><button data-i="${i}" class="playSingle">Play</button></div>`;
+    playlistEl.appendChild(el);
+  });
+  playlistEl.querySelectorAll('.playSingle').forEach(b=>{
+    b.onclick = (ev)=>{
+      // play that single file as solo (stop others)
+      const idx = +b.dataset.i;
+      stems.forEach((s,i)=>{ s.solo = (i===idx); });
+      renderStems();
+      updatePlaybackNodes();
+      startPlayback(0);
+    };
+  });
+}
+
+// Waveform: simple offline render using canvas (for first stem)
+function renderWaveformForFirstStem(){
+  wave.textContent = 'No waveform';
+  if(stems.length===0) return;
+  const buf = stems[0].buffer;
+  if(!buf) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.min(800, Math.max(300, Math.floor(buf.length/Math.max(1,Math.floor(buf.sampleRate*0.02)))));
+  canvas.height = 70;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#051226';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle = '#2db1a6';
+  const data = buf.getChannelData(0);
+  const step = Math.floor(data.length / canvas.width);
+  for(let i=0;i<canvas.width;i++){
+    let min=1,max=-1;
+    for(let j=0;j<step;j++){
+      const v = data[(i*step)+j];
+      if(v<min) min=v;
+      if(v>max) max=v;
+    }
+    const h = ((max-min)/2) * canvas.height;
+    const y = (canvas.height/2) - h/2;
+    ctx.fillRect(i, y, 1, Math.max(1,h));
+  }
+  wave.innerHTML = '';
+  wave.appendChild(canvas);
+}
+
+// Map setup using Leaflet
+let map = null;
+let markerLayer = null;
+let selectedMarker = null;
+function initMap(){
+  if(map) return;
+  map = L.map('map', {attributionControl:false}).setView([39.9626,-76.7277],13);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+    maxZoom:19
+  }).addTo(map);
+  markerLayer = L.layerGroup().addTo(map);
+  map.on('click', (e)=>{
+    // if addMarker mode
+    if(addMarkerMode){
+      addMarkerAt(e.latlng);
+    }
+  });
+}
+initMap();
+
+let addMarkerMode = false;
+document.getElementById('addMarkerBtn').onclick = ()=>{
+  addMarkerMode = !addMarkerMode;
+  document.getElementById('addMarkerBtn').style.opacity = addMarkerMode?1:0.7;
+  document.getElementById('addMarkerBtn').textContent = addMarkerMode? 'Click map to add' : 'Add Marker';
+};
+
+function addMarkerAt(latlng){
+  const m = L.marker(latlng, {draggable:true}).addTo(markerLayer);
+  m.bindPopup('Marker').openPopup();
+  m.on('click', ()=> {
+    selectMarker(m);
+  });
+  m.on('dragend', ()=> { /* update if needed */ });
+  selectMarker(m);
+  updateSyncUI();
+}
+
+function selectMarker(m){
+  if(selectedMarker) selectedMarker.setIcon(new L.Icon.Default());
+  selectedMarker = m;
+  // visually open popup
+  m.openPopup();
+}
+
+// Map image load (as overlay)
+document.getElementById('loadMapImage').onclick = async ()=>{
+  const f = document.getElementById('mapImage').files[0];
+  if(!f) return alert('Select an image first');
+  const url = URL.createObjectURL(f);
+  // show as image overlay covering bounds; center map on image
+  // simple approach: use imageOverlay covering given bounds at low zoom
+  const img = new Image();
+  img.onload = ()=>{
+    // reset map to image only
+    if(map) map.remove();
+    const w = img.width, h = img.height;
+    // create simple CRS.Simple map sized to image
+    map = L.map('map', {
+      crs: L.CRS.Simple,
+      minZoom: -5,
+      maxZoom: 5,
+      center: [0,0],
+      zoom: 0
+    });
+    const southWest = map.unproject([0, h], map.getMaxZoom()-1);
+    const northEast = map.unproject([w, 0], map.getMaxZoom()-1);
+    const bounds = new L.LatLngBounds(southWest, northEast);
+    L.imageOverlay(url, bounds).addTo(map);
+    map.setMaxBounds(bounds);
+    markerLayer = L.layerGroup().addTo(map);
+    map.on('click', (e)=>{ if(addMarkerMode) addMarkerAt(e.latlng); });
+  };
+  img.src = url;
+};
+
+// Use tile provider
+document.getElementById('useTileMap').onclick = ()=>{
+  if(map) map.remove();
+  map = L.map('map',{attributionControl:false}).setView([39.9626,-76.7277],13);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
+  markerLayer = L.layerGroup().addTo(map);
+  map.on('click', (e)=>{ if(addMarkerMode) addMarkerAt(e.latlng); });
+};
+
+// Sync management
+let syncPoints = []; // {timeSec, markerId}
+function addSyncPoint(){
+  const txt = document.getElementById('syncTime').value.trim();
+  if(!txt) return alert('Enter time mm:ss');
+  const parts = txt.split(':').map(p=>parseInt(p,10));
+  if(parts.length<2) return alert('Use mm:ss');
+  const t = parts[0]*60 + parts[1];
+  if(!selectedMarker) return alert('Select a marker first (click one)');
+  // use marker's _leaflet_id
+  syncPoints.push({time:t, markerId: selectedMarker._leaflet_id});
+  renderSyncList();
+}
+document.getElementById('addSyncBtn').onclick = addSyncPoint;
+
+function renderSyncList(){
+  const el = document.getElementById('syncList');
+  el.innerHTML = '';
+  if(syncPoints.length===0){ el.innerHTML = '<small>No sync points yet.</small>'; return; }
+  syncPoints.sort((a,b)=>a.time-b.time);
+  syncPoints.forEach(s=>{
+    const div = document.createElement('div');
+    div.style.padding='6px';
+    div.style.borderBottom='1px solid rgba(255,255,255,0.02)';
+    div.innerHTML = `<div style="display:flex;justify-content:space-between;gap:6px"><div>${formatTime(s.time)}</div><div><button data-time="${s.time}" class="gotoSync">Go</button></div></div>`;
+    el.appendChild(div);
+  });
+  el.querySelectorAll('.gotoSync').forEach(b=>{
+    b.onclick = ()=> {
+      const t = +b.dataset.time;
+      if(audioCtx && (isPlaying || pauseAt)) {
+        pausePlayback();
+        pauseAt = t;
+        resumePlayback();
+      } else {
+        pauseAt = t;
+        updateTimeLabel(t);
+      }
+    };
+  });
+}
+
+function checkSyncs(pos){
+  // highlight marker when pos passes a sync time (tolerance 0.3s)
+  syncPoints.forEach(s=>{
+    if(Math.abs(pos - s.time) < 0.35){
+      // find marker
+      const layers = markerLayer.getLayers();
+      const m = layers.find(x=>x._leaflet_id === s.markerId);
+      if(m) {
+        // bounce or open popup
+        m.openPopup();
+        m.setBouncing && m.setBouncing(true);
+      }
+    }
+  });
+}
+
+// Export syncs
+document.getElementById('exportSyncBtn').onclick = ()=>{
+  if(syncPoints.length===0) return alert('No sync points');
+  const data = JSON.stringify(syncPoints, null, 2);
+  const blob = new Blob([data], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'sync-points.json'; a.click();
+};
+
+// Save / load localStorage
+document.getElementById('saveLocalBtn').onclick = ()=>{
+  const save = {
+    stems: stems.map(s=>s.file.name),
+    syncs: syncPoints
+  };
+  localStorage.setItem('polytrack-save', JSON.stringify(save));
+  document.getElementById('storageInfo').textContent = 'Local saves: saved';
+};
+document.getElementById('loadLocalBtn').onclick = ()=>{
+  const raw = localStorage.getItem('polytrack-save');
+  if(!raw) return alert('No saved data');
+  const obj = JSON.parse(raw);
+  document.getElementById('storageInfo').textContent = 'Local saves: loaded';
+  // note: we cannot restore files without user re-upload; just restore sync points
+  syncPoints = obj.syncs || [];
+  renderSyncList();
+};
+
+// Clear all
+document.getElementById('clearAllBtn').onclick = ()=>{
+  if(confirm('Clear stems, markers, and syncs?')){
+    stopPlayback();
+    stems = [];
+    renderStems();
+    playlistEl.innerHTML = '';
+    markerLayer && markerLayer.clearLayers();
+    syncPoints = [];
+    renderSyncList();
+  }
+};
+
+// Basic controls
+playBtn.onclick = async ()=>{
+  if(!audioCtx) ensureAudioCtx();
+  if(!isPlaying && pauseAt>0) return resumePlayback();
+  if(stems.length===0) return alert('Load stems first');
+  startPlayback(pauseAt || 0);
+  renderWaveformForFirstStem();
+};
+pauseBtn.onclick = ()=> pausePlayback();
+stopBtn.onclick = ()=> stopPlayback();
+masterVolEl.oninput = ()=> {
+  masterVolume = +masterVolEl.value;
+  if(masterGain) masterGain.gain.value = masterVolume;
+};
+seek.oninput = ()=>{
+  if(!duration) return;
+  const t = (seek.value/1000)*duration;
+  if(isPlaying){
+    startPlayback(t);
+  } else {
+    pauseAt = t;
+    updateTimeLabel(t);
+  }
+};
+
+// Keyboard
+document.addEventListener('keydown',(e)=>{
+  if(e.code==='Space'){ e.preventDefault(); if(isPlaying) pausePlayback(); else playBtn.click(); }
+  if(e.key.toLowerCase()==='s'){ stopBtn.click(); }
+  if(e.key.toLowerCase()==='l'){ document.getElementById('loopChk').click(); }
+});
+
+// Drag and drop for stems
+const dropArea = stemListEl;
+['dragenter','dragover'].forEach(ev=> dropArea.addEventListener(ev, (e)=>{ e.preventDefault(); dropArea.style.opacity=0.9; }));
+['dragleave','drop'].forEach(ev=> dropArea.addEventListener(ev, (e)=>{ e.preventDefault(); dropArea.style.opacity=1; }));
+dropArea.addEventListener('drop', (e)=>{
+  const files = e.dataTransfer.files;
+  if(files.length) loadAudioFiles(files);
+  buildPlaylist(files);
+});
+
+// Small helper to build a basic waveform preview when files are loaded via input (optional)
+document.getElementById('audioFiles').addEventListener('change', (e)=>{
+  // no auto-load: user must press Load Stems
+  // but preview first file
+  const f = e.target.files[0];
+  if(!f) return;
+  const url = URL.createObjectURL(f);
+  wave.textContent = 'Preview loaded: ' + f.name;
+});
+
+// Add sync button
+document.getElementById('addSyncBtn').addEventListener('click', ()=>{
+  addSyncPoint();
+});
+
+// When stems loaded, compute duration and update UI
+const origLoadAudioFiles = loadAudioFiles;
+loadAudioFiles = async (files) => {
+  await origLoadAudioFiles(files);
+  computeDuration();
+  renderWaveformForFirstStem();
+};
+
+// simple init message
+console.log('Poly Track static player ready. Remember: browser must allow AudioContext resume on interaction.');
+</script>
+</body>
+</html>
